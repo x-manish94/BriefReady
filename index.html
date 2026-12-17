@@ -38,6 +38,7 @@ mark.confirmed{background:var(--okb)}mark.unclear{background:var(--unb)}
 .chk input[type=checkbox]{width:18px;height:18px;flex:none}
 #brief{min-height:340px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:14px}
 .hint{font-size:13px;color:var(--mut)}
+select{font:inherit;color:var(--tx);background:var(--bg);border:1px solid var(--bd);border-radius:8px;padding:7px 10px}
 .toast{position:fixed;bottom:calc(20px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%);background:var(--tx);color:var(--bg);padding:8px 16px;border-radius:99px;opacity:0;transition:.2s;pointer-events:none}
 .toast.on{opacity:1}
 .sum{display:flex;gap:18px;align-items:center;flex-wrap:wrap}
@@ -61,6 +62,7 @@ mark.confirmed{background:var(--okb)}mark.unclear{background:var(--unb)}
       <button class="p" id="go">Review request</button>
       <button id="ex">Try an example</button>
       <button id="clr">Clear</button>
+      <label class="hint">Project type <select id="type"><option value="auto">Auto-detect</option><option value="website">Website</option><option value="app">App</option><option value="design">Design</option><option value="content">Content</option><option value="general">General</option></select></label>
       <span class="hint">Runs in your browser. Nothing is uploaded or stored.</span>
     </div>
   </div>
@@ -103,6 +105,7 @@ mark.confirmed{background:var(--okb)}mark.unclear{background:var(--unb)}
         <button id="cpq">Copy client questions</button>
         <button id="rb">Rebuild from lists above</button>
         <button id="dl">Download .md</button>
+        <button id="pdf">Export PDF</button>
         <span class="hint">Unresolved points are marked “To be confirmed” – never filled in.</span>
       </div>
     </div>
@@ -110,6 +113,7 @@ mark.confirmed{background:var(--okb)}mark.unclear{background:var(--unb)}
 </div>
 <div class="toast" id="toast"></div>
 
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script>
 const $=s=>document.querySelector(s);
 const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -148,9 +152,41 @@ const MISSING=[
  {k:'Definition of done',t:s=>/\b(done|complete when|success|accept|acceptance|criteria)\b/i.test(s),q:'How will we both agree the work is finished (acceptance criteria)?',p:'High'}
 ];
 
+const TYPES={website:'Website',app:'App',design:'Design',content:'Content',general:'General'};
+const TPL={
+website:[
+ {k:'Page list / sitemap',t:s=>/\b(home|about|contact|menu|pricing|services|gallery|faq)\b/i.test(s),q:'Which pages should the site have (e.g. Home, About, Contact)?',p:'High'},
+ {k:'Mobile / responsive requirement',t:s=>/\b(mobile|responsive|phone|tablet)\b/i.test(s),q:'Must it work well on phones and tablets?',p:'Medium'},
+ {k:'Who edits the site later',t:s=>/\b(edit|update|cms|admin|maintain)\b/i.test(s),q:'Who will update the content after launch, and do they need an admin panel?',p:'Medium'},
+ {k:'Reference sites',t:s=>/\b(reference|inspired|similar to|example site)\b/i.test(s),q:'Can you share 2-3 websites you like?',p:'Medium'},
+ {k:'SEO / analytics',t:s=>/\b(seo|analytics|google|search)\b/i.test(s),q:'Do you need SEO setup or visitor analytics?',p:'Low'}],
+app:[
+ {k:'Target platforms',t:s=>/\b(ios|android|web|iphone|desktop)\b/i.test(s),q:'Which platforms: iOS, Android, web?',p:'High'},
+ {k:'User accounts / login',t:s=>/\b(login|log in|sign[- ]?up|account|register)\b/i.test(s),q:'Do users need accounts? How do they sign in?',p:'High'},
+ {k:'Data storage / backend',t:s=>/\b(database|backend|api|server|cloud)\b/i.test(s),q:'Where will data be stored, and is there an existing backend or API?',p:'Medium'},
+ {k:'Notifications',t:s=>/\b(notification|push|alert|email)\b/i.test(s),q:'Should the app send notifications (push, email)?',p:'Low'},
+ {k:'Store publishing',t:s=>/\b(app store|play store|publish|release|launch)\b/i.test(s),q:'Who publishes to the app stores and owns the developer accounts?',p:'Medium'}],
+design:[
+ {k:'Formats and sizes',t:s=>/\b(png|jpe?g|svg|pdf|a[3-5]|px|size|format|dimensions?)\b/i.test(s),q:'Which file formats and sizes are needed?',p:'High'},
+ {k:'Brand assets',t:s=>/\b(brand|colou?rs?|fonts?|guideline|palette)\b/i.test(s),q:'Are there brand colours, fonts or guidelines to follow?',p:'High'},
+ {k:'Number of concepts',t:s=>/\b(concepts?|options?|drafts?|variations?)\b/i.test(s),q:'How many initial concepts should be delivered?',p:'Medium'},
+ {k:'Where it will be used',t:s=>/\b(print|digital|social|web|banner|packaging)\b/i.test(s),q:'Where will it be used: print, web, social media?',p:'Medium'},
+ {k:'Source files',t:s=>/\b(source|editable|psd|figma|ai file|vector)\b/i.test(s),q:'Do you need the editable source files?',p:'Low'}],
+content:[
+ {k:'Length / word count',t:s=>/\b\d+\s*words?\b|\blength\b|\bpages?\b/i.test(s),q:'What length is each piece (words, pages or minutes)?',p:'High'},
+ {k:'Number of pieces',t:s=>/\b\d+\s*(articles?|posts?|blogs?|videos?|scripts?|emails?)\b/i.test(s),q:'How many pieces are needed, and how often?',p:'High'},
+ {k:'Tone and voice',t:s=>/\b(tone|voice|formal|casual|friendly|style guide)\b/i.test(s),q:'What tone of voice should it use?',p:'Medium'},
+ {k:'Topics / keywords',t:s=>/\b(keywords?|topics?|seo|subject)\b/i.test(s),q:'Which topics or keywords must be covered?',p:'Medium'},
+ {k:'Research and sources',t:s=>/\b(source|research|reference|interview)\b/i.test(s),q:'Who provides the research or source material?',p:'Medium'}]};
+function detect(t){
+  const R={website:/\b(web ?sites?|web ?pages?|landing pages?|e-?commerce|online stores?|web apps?)\b/gi,app:/\b(apps?|mobile|android|ios|software|platform)\b/gi,design:/\b(logos?|posters?|brochures?|banners?|flyers?|graphics?|illustrations?|branding|design)\b/gi,content:/\b(articles?|blog posts?|copywriting|content|videos?|scripts?|newsletters?|social media)\b/gi};
+  let best='general',n=0;
+  for(const k in R){const c=(t.match(R[k])||[]).length;if(c>n){n=c;best=k}}
+  return best;
+}
 let S={items:[],chk:[],qs:[]},dirty=false,text='';
 
-function analyze(t){
+function analyze(t,type){
   const items=[],chk=[],qs=[];
   const seen=new Set();
   const add=(st,txt,quote,s,e)=>{const key=st+txt.toLowerCase();if(seen.has(key))return;seen.add(key);items.push({st,text:txt,quote,s,e})};
@@ -177,13 +213,13 @@ function analyze(t){
   const pg=t.match(PAGES);if(pg)add('confirmed',`Scope stated: ${pg[0]}`,pg[0],pg.index,pg.index+pg[0].length);
   const pl=t.match(PLAT);if(pl)add('confirmed',`Platform/technology: ${pl[0]}`,pl[0],pl.index,pl.index+pl[0].length);
   // missing decisions
-  for(const x of MISSING){
+  for(const x of MISSING.concat(TPL[type]||[])){
     if(!x.t(t)){add('missing',`Not stated: ${x.k}`,'—',-1,-1);qs.push({q:x.q,p:x.p});chk.push({text:`Confirm: ${x.k} (To be confirmed)`,done:false});}
   }
   const uq=[],sq=new Set();
   for(const q of qs){if(!sq.has(q.q)){sq.add(q.q);uq.push(q)}}
   const ord={High:0,Medium:1,Low:2};uq.sort((a,b)=>ord[a.p]-ord[b.p]);
-  return {items,chk,qs:uq.map(q=>`[${q.p}] ${q.q}`)};
+  return {items,chk,type,qs:uq.map(q=>`[${q.p}] ${q.q}`)};
 }
 
 function renderOrig(){
@@ -220,7 +256,7 @@ function renderList(id,arr,isChk){
 }
 function build(){
   const L=(st)=>S.items.filter(i=>i.st===st);
-  let o='# PROJECT BRIEF (DRAFT)\n\n## Original request\n> '+text.replace(/\n/g,'\n> ')+'\n\n## Confirmed requirements\n';
+  let o='# PROJECT BRIEF (DRAFT)\n\nProject type: '+(TYPES[S.type]||'General')+'\n\n## Original request\n> '+text.replace(/\n/g,'\n> ')+'\n\n## Confirmed requirements\n';
   o+=L('confirmed').map(i=>`- ${i.text}${i.quote!=='—'?`  (client said: “${i.quote}”)`:''}`).join('\n')||'- None found – To be confirmed';
   o+='\n\n## Unclear wording – To be confirmed\n';
   o+=L('unclear').map(i=>`- ${i.text}${i.quote!=='—'?`  (client said: “${i.quote}”)`:''} → To be confirmed`).join('\n')||'- None flagged';
@@ -235,14 +271,14 @@ function renderSum(){
   const n=st=>S.items.filter(i=>i.st===st).length,c=n('confirmed'),u=n('unclear'),m=n('missing'),t=c+u+m;
   const p=t?Math.round(100*c/t):0;
   const lvl=p<40?['High risk of misunderstanding','var(--mi)']:p<70?['Medium risk – clarify before starting','var(--un)']:['Low risk – ready to confirm','var(--ok)'];
-  $('#sum').innerHTML=`<div class="ring" style="--p:${p};--c:${lvl[1]}"><b>${p}%</b></div><div><h3>Request clarity: ${lvl[0]}</h3><div class="cnt"><span class="tag confirmed">${c} Confirmed</span><span class="tag unclear">${u} Unclear</span><span class="tag missing">${m} Missing</span></div></div>`;
+  $('#sum').innerHTML=`<div class="ring" style="--p:${p};--c:${lvl[1]}"><b>${p}%</b></div><div><h3>Request clarity: ${lvl[0]}</h3><div class="hint">Template: ${TYPES[S.type]||'General'}${S.auto?' (auto-detected)':''}</div><div class="cnt"><span class="tag confirmed">${c} Confirmed</span><span class="tag unclear">${u} Unclear</span><span class="tag missing">${m} Missing</span></div></div>`;
 }
 function renderAll(){renderSum();renderOrig();renderItems();renderList('#chk',S.chk,true);renderList('#qs',S.qs,false);autoBuild()}
 
 function run(){
   text=$('#inp').value.trim();
   if(!text){toast('Paste a client request first');return}
-  S=analyze(text);dirty=false;$('#res').style.display='block';renderAll();
+  const sel=$('#type').value,ty=sel==='auto'?detect(text):sel;S=analyze(text,ty);S.auto=sel==='auto';dirty=false;$('#res').style.display='block';renderAll();
   $('#res').scrollIntoView({behavior:'smooth'});
 }
 function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');setTimeout(()=>t.classList.remove('on'),1600)}
@@ -260,6 +296,14 @@ $('#rb').onclick=()=>{dirty=false;$('#brief').value=build();toast('Brief rebuilt
 $('#cpb').onclick=()=>copy($('#brief').value,'Brief copied');
 $('#cpq').onclick=()=>copy(S.qs.map((q,i)=>`${i+1}. ${q.replace(/^\[\w+\]\s*/,'')}`).join('\n'),'Questions copied');
 $('#dl').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([$('#brief').value],{type:'text/markdown'}));a.download='brief.md';a.click()};
+$('#pdf').onclick=()=>{
+  const J=window.jspdf;if(!J){toast('PDF library could not load. Check your internet connection.');return}
+  const d=new J.jsPDF({unit:'pt',format:'a4'});
+  const txt=$('#brief').value.replace(/[\u201c\u201d]/g,'"').replace(/[\u2018\u2019]/g,"'").replace(/[\u2192\u2013\u2014]/g,'-').replace(/[^\x00-\xFF]/g,'?');
+  d.setFont('helvetica','normal');d.setFontSize(10.5);let y=54;
+  d.splitTextToSize(txt,490).forEach(l=>{if(y>790){d.addPage();y=54}d.text(l,52,y);y+=15});
+  d.save('brief.pdf');
+};
 $('#addchk').onclick=()=>{S.chk.push({text:'New item',done:false});renderAll()};
 $('#addq').onclick=()=>{S.qs.push('New question');renderAll()};
 document.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>{S.items.push({st:b.dataset.add,text:'New point',quote:'—',s:-1,e:-1});renderAll()});
