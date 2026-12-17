@@ -64,7 +64,8 @@ select{font:inherit;color:var(--tx);background:var(--bg);border:1px solid var(--
       <button id="ex">Try an example</button>
       <button id="clr">Clear</button>
       <label class="hint">Project type <select id="type"><option value="auto">Auto-detect</option><option value="website">Website</option><option value="app">App</option><option value="design">Design</option><option value="content">Content</option><option value="general">General</option></select></label>
-      <span class="hint">Runs in your browser. Nothing is uploaded; your work is saved on this device only.</span>
+      <label class="hint" id="aiwrap"><input type="checkbox" id="useai" checked> Use AI (sends the request text to an AI service)</label>
+      <span class="hint">Your work is saved on this device only. Without AI, everything runs in your browser.</span>
     </div>
   </div>
 
@@ -276,14 +277,18 @@ function renderSum(){
   const n=st=>S.items.filter(i=>i.st===st).length,c=n('confirmed'),u=n('unclear'),m=n('missing'),t=c+u+m;
   const p=t?Math.round(100*c/t):0;
   const lvl=p<40?['High risk of misunderstanding','var(--mi)']:p<70?['Medium risk – clarify before starting','var(--un)']:['Low risk – ready to confirm','var(--ok)'];
-  $('#sum').innerHTML=`<div class="ring" style="--p:${p};--c:${lvl[1]}"><b>${p}%</b></div><div><h3>Request clarity: ${lvl[0]}</h3><div class="hint">Template: ${TYPES[S.type]||'General'}${S.auto?' (auto-detected)':''}</div><div class="cnt"><span class="tag confirmed">${c} Confirmed</span><span class="tag unclear">${u} Unclear</span><span class="tag missing">${m} Missing</span></div></div>`;
+  $('#sum').innerHTML=`<div class="ring" style="--p:${p};--c:${lvl[1]}"><b>${p}%</b></div><div><h3>Request clarity: ${lvl[0]}</h3><div class="hint">Template: ${TYPES[S.type]||'General'}${S.auto?' (auto-detected)':''}</div><div class="hint">${S.mode==='ai'?'Analysed by AI · every quote checked against your text'+(S.dropped?' · '+S.dropped+' unverifiable point(s) removed':''):'Rule-based analysis'+(S.aiNote?' · '+esc(S.aiNote)+', so the built-in checks were used':'')}</div><div class="cnt"><span class="tag confirmed">${c} Confirmed</span><span class="tag unclear">${u} Unclear</span><span class="tag missing">${m} Missing</span></div></div>`;
 }
 function renderAll(){renderSum();renderOrig();renderItems();renderList('#chk',S.chk,true);renderList('#qs',S.qs,false);renderVers();autoBuild()}
 
-function run(){
+let busy=false;
+async function run(){
+  if(busy)return;
   text=$('#inp').value.trim();
   if(!text){toast('Paste a client request first');return}
-  const sel=$('#type').value,ty=sel==='auto'?detect(text):sel;S=analyze(text,ty);S.auto=sel==='auto';dirty=false;$('#res').style.display='block';renderAll();addVer('Original review',build());
+  const sel=$('#type').value,ty=sel==='auto'?detect(text):sel;S=analyze(text,ty);S.auto=sel==='auto';S.mode='rules';
+  if(AI_ON()){busy=true;$('#go').disabled=true;$('#go').textContent='Analysing…';const r=await aiAnalyze(text,sel);busy=false;$('#go').disabled=false;$('#go').textContent='Review request';if(r.ok){S=r.S;S.auto=sel==='auto';S.mode='ai'}else S.aiNote=r.err}
+  dirty=false;$('#res').style.display='block';renderAll();addVer('Original review',build());
   $('#res').scrollIntoView({behavior:'smooth'});
 }
 function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');setTimeout(()=>t.classList.remove('on'),1600)}
@@ -388,6 +393,47 @@ $('#apply').onclick=()=>{
   };
   $('#cprc').onclick=()=>copy($('#rcode').value,'Reply code copied');
 })();
+// ---------- Round 3: AI extraction (with rule-based fallback) ----------
+const AI_URL='https://briefready-ai.manish5236verma.workers.dev';
+const AI_ON=()=>/^https:\/\//.test(AI_URL)&&$('#useai').checked;
+if(!/^https:\/\//.test(AI_URL))$('#aiwrap').style.display='none';
+async function aiAnalyze(t,sel){
+  const ctl=new AbortController(),tm=setTimeout(()=>ctl.abort(),15000);
+  try{
+    const r=await fetch(AI_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:t.slice(0,4000),type:sel}),signal:ctl.signal});
+    if(!r.ok)throw new Error('HTTP '+r.status);
+    return fromAI(await r.json(),t,sel);
+  }catch(e){return {ok:false,err:e&&e.name==='AbortError'?'AI timed out':'AI unavailable'}}
+  finally{clearTimeout(tm)}
+}
+function fromAI(d,t,sel){
+  if(!d||!Array.isArray(d.points))return {ok:false,err:'AI gave an unusable answer'};
+  const tl=t.toLowerCase(),items=[],keyOf=[];let dropped=0;
+  d.points.slice(0,40).forEach((p,i)=>{
+    const st=p&&p.status,label=String(p&&p.label||'').trim().slice(0,160);
+    keyOf[i]=null;
+    if(!['confirmed','unclear','missing'].includes(st)||!label){dropped++;return}
+    if(st==='missing'){items.push({st,text:'Not stated: '+label,quote:'—',s:-1,e:-1});keyOf[i]='missing|'+label;return}
+    const q=String(p.quote||'').trim(),s=q?tl.indexOf(q.toLowerCase()):-1;
+    if(s<0){dropped++;return}
+    const quote=t.slice(s,s+q.length);
+    items.push({st,text:label,quote,s,e:s+q.length});
+    if(st==='unclear')keyOf[i]='unclear|'+quote.toLowerCase();
+  });
+  if(!items.length)return {ok:false,err:'AI found nothing usable'};
+  const type=sel!=='auto'?sel:(TYPES[d.type]?d.type:detect(t));
+  const chk=(Array.isArray(d.deliverables)?d.deliverables:[]).slice(0,15).map(x=>({text:String(x).trim().slice(0,120),done:false})).filter(c=>c.text);
+  items.filter(i=>i.st==='missing').forEach(i=>chk.push({text:`Confirm: ${i.text.replace('Not stated: ','')} (To be confirmed)`,done:false}));
+  const ord={High:0,Medium:1,Low:2},qs=[],qsrc={};
+  (Array.isArray(d.questions)?d.questions:[]).slice(0,20).forEach(x=>{
+    const q=String(x&&x.q||'').trim();if(!q)return;
+    const pr=ord[x.priority]!==undefined?x.priority:'Medium',s=`[${pr}] ${q}`;
+    if(qs.includes(s))return;qs.push(s);
+    const k=keyOf[x.ref];qsrc[s]=k?[k]:[];
+  });
+  qs.sort((a,b)=>ord[a.slice(1,a.indexOf(']'))]-ord[b.slice(1,b.indexOf(']'))]);
+  return {ok:true,S:{items,chk,qs,qsrc,type,dropped}};
+}
 if(!CLIENT)load();
 </script>
 </body>
