@@ -54,6 +54,7 @@ select{font:inherit;color:var(--tx);background:var(--bg);border:1px solid var(--
 <div class="wrap">
   <h1>Brief<span>Ready</span></h1>
   <p class="sub">Paste a vague client request. Get a clear draft brief – without guessing the missing parts.</p>
+  <div class="card" id="client" style="display:none"><h2>Questions from your freelancer</h2><p class="hint">Answer what you can and skip anything you are unsure about. Nothing is sent anywhere: at the end you copy a reply code and send it back.</p><div id="cq"></div><div class="row"><button class="p" id="mkreply">Create my reply code</button></div><div id="rbox" style="display:none;margin-top:10px"><textarea id="rcode" readonly style="min-height:70px"></textarea><div class="row"><button class="p" id="cprc">Copy reply code</button></div><p class="hint">Send this code back to the person who shared the link.</p></div></div>
 
   <div class="card">
     <h2>1 · Paste the client request</h2>
@@ -63,7 +64,7 @@ select{font:inherit;color:var(--tx);background:var(--bg);border:1px solid var(--
       <button id="ex">Try an example</button>
       <button id="clr">Clear</button>
       <label class="hint">Project type <select id="type"><option value="auto">Auto-detect</option><option value="website">Website</option><option value="app">App</option><option value="design">Design</option><option value="content">Content</option><option value="general">General</option></select></label>
-      <span class="hint">Runs in your browser. Nothing is uploaded or stored.</span>
+      <span class="hint">Runs in your browser. Nothing is uploaded; your work is saved on this device only.</span>
     </div>
   </div>
 
@@ -93,7 +94,9 @@ select{font:inherit;color:var(--tx);background:var(--bg);border:1px solid var(--
       <div class="card">
         <h2>Questions for the client</h2>
         <div id="qs"></div>
-        <button id="addq">+ Add question</button>
+        <div class="row" style="margin-top:0"><button id="addq">+ Add question</button><button id="share" class="p">Share with client</button></div>
+        <div id="shbox" style="display:none;margin-top:10px"><input type="text" id="shlink" readonly><div class="row"><button id="cplink">Copy link</button></div><p class="hint">Send this link to your client. They answer in their browser and send you back a reply code.</p></div>
+        <div style="margin-top:14px"><h2>Paste the client’s reply code</h2><textarea id="reply" style="min-height:60px" placeholder="BR1...."></textarea><div class="row"><button class="p" id="apply">Apply reply</button></div><div id="applymsg" class="hint"></div></div>
       </div>
     </div>
 
@@ -109,6 +112,7 @@ select{font:inherit;color:var(--tx);background:var(--bg);border:1px solid var(--
         <span class="hint">Unresolved points are marked “To be confirmed” – never filled in.</span>
       </div>
     </div>
+    <div class="card"><h2>Version history</h2><div id="vers"></div></div>
   </div>
 </div>
 <div class="toast" id="toast"></div>
@@ -195,7 +199,7 @@ function analyze(t,type){
     const re=new RegExp('\\b(?:'+pat+')\\b','gi');let m;
     while((m=re.exec(t))){
       const w=m[0];add('unclear',`“${w}” is subjective – no measurable meaning yet`,w,m.index,m.index+w.length);
-      qs.push({q:q.replace('{w}',w),p:'High'});
+      qs.push({q:q.replace('{w}',w),p:'High',key:'unclear|'+w.toLowerCase()});
     }
   }
   // deliverables mentioned
@@ -214,12 +218,13 @@ function analyze(t,type){
   const pl=t.match(PLAT);if(pl)add('confirmed',`Platform/technology: ${pl[0]}`,pl[0],pl.index,pl.index+pl[0].length);
   // missing decisions
   for(const x of MISSING.concat(TPL[type]||[])){
-    if(!x.t(t)){add('missing',`Not stated: ${x.k}`,'—',-1,-1);qs.push({q:x.q,p:x.p});chk.push({text:`Confirm: ${x.k} (To be confirmed)`,done:false});}
+    if(!x.t(t)){add('missing',`Not stated: ${x.k}`,'—',-1,-1);qs.push({q:x.q,p:x.p,key:'missing|'+x.k});chk.push({text:`Confirm: ${x.k} (To be confirmed)`,done:false});}
   }
-  const uq=[],sq=new Set();
-  for(const q of qs){if(!sq.has(q.q)){sq.add(q.q);uq.push(q)}}
+  const uq=[],sq={};
+  for(const q of qs){if(!sq[q.q]){sq[q.q]={q:q.q,p:q.p,keys:[q.key]};uq.push(sq[q.q])}else sq[q.q].keys.push(q.key)}
   const ord={High:0,Medium:1,Low:2};uq.sort((a,b)=>ord[a.p]-ord[b.p]);
-  return {items,chk,type,qs:uq.map(q=>`[${q.p}] ${q.q}`)};
+  const qsrc={};uq.forEach(q=>qsrc[`[${q.p}] ${q.q}`]=q.keys);
+  return {items,chk,type,qsrc,qs:uq.map(q=>`[${q.p}] ${q.q}`)};
 }
 
 function renderOrig(){
@@ -266,19 +271,19 @@ function build(){
   o+='\n\n## Questions for the client\n'+(S.qs.map((q,i)=>`${i+1}. ${q}`).join('\n')||'(none)');
   return o+'\n';
 }
-function autoBuild(){if(!dirty)$('#brief').value=build()}
+function autoBuild(){if(!dirty)$('#brief').value=build();save()}
 function renderSum(){
   const n=st=>S.items.filter(i=>i.st===st).length,c=n('confirmed'),u=n('unclear'),m=n('missing'),t=c+u+m;
   const p=t?Math.round(100*c/t):0;
   const lvl=p<40?['High risk of misunderstanding','var(--mi)']:p<70?['Medium risk – clarify before starting','var(--un)']:['Low risk – ready to confirm','var(--ok)'];
   $('#sum').innerHTML=`<div class="ring" style="--p:${p};--c:${lvl[1]}"><b>${p}%</b></div><div><h3>Request clarity: ${lvl[0]}</h3><div class="hint">Template: ${TYPES[S.type]||'General'}${S.auto?' (auto-detected)':''}</div><div class="cnt"><span class="tag confirmed">${c} Confirmed</span><span class="tag unclear">${u} Unclear</span><span class="tag missing">${m} Missing</span></div></div>`;
 }
-function renderAll(){renderSum();renderOrig();renderItems();renderList('#chk',S.chk,true);renderList('#qs',S.qs,false);autoBuild()}
+function renderAll(){renderSum();renderOrig();renderItems();renderList('#chk',S.chk,true);renderList('#qs',S.qs,false);renderVers();autoBuild()}
 
 function run(){
   text=$('#inp').value.trim();
   if(!text){toast('Paste a client request first');return}
-  const sel=$('#type').value,ty=sel==='auto'?detect(text):sel;S=analyze(text,ty);S.auto=sel==='auto';dirty=false;$('#res').style.display='block';renderAll();
+  const sel=$('#type').value,ty=sel==='auto'?detect(text):sel;S=analyze(text,ty);S.auto=sel==='auto';dirty=false;$('#res').style.display='block';renderAll();addVer('Original review',build());
   $('#res').scrollIntoView({behavior:'smooth'});
 }
 function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');setTimeout(()=>t.classList.remove('on'),1600)}
@@ -290,8 +295,8 @@ function copy(s,msg){
 
 $('#go').onclick=run;
 $('#ex').onclick=()=>{$('#inp').value=EXAMPLE;run()};
-$('#clr').onclick=()=>{$('#inp').value='';$('#res').style.display='none'};
-$('#brief').oninput=()=>{dirty=true};
+$('#clr').onclick=()=>{$('#inp').value='';$('#res').style.display='none';$('#shbox').style.display='none';S={items:[],chk:[],qs:[]};try{localStorage.removeItem(SK)}catch(e){}};
+$('#brief').oninput=()=>{dirty=true;save()};
 $('#rb').onclick=()=>{dirty=false;$('#brief').value=build();toast('Brief rebuilt')};
 $('#cpb').onclick=()=>copy($('#brief').value,'Brief copied');
 $('#cpq').onclick=()=>copy(S.qs.map((q,i)=>`${i+1}. ${q.replace(/^\[\w+\]\s*/,'')}`).join('\n'),'Questions copied');
@@ -307,6 +312,83 @@ $('#pdf').onclick=()=>{
 $('#addchk').onclick=()=>{S.chk.push({text:'New item',done:false});renderAll()};
 $('#addq').onclick=()=>{S.qs.push('New question');renderAll()};
 document.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>{S.items.push({st:b.dataset.add,text:'New point',quote:'—',s:-1,e:-1});renderAll()});
+
+// ---------- Round 3: persistence, client loop, versions ----------
+const SK='briefready.v1';
+const CLIENT=/^#c=/.test(location.hash);
+const b64e=o=>btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+const b64d=s=>JSON.parse(decodeURIComponent(escape(atob(s.replace(/-/g,'+').replace(/_/g,'/')))));
+const clean=q=>q.replace(/^\[\w+\]\s*/,'');
+function save(){if(CLIENT)return;try{localStorage.setItem(SK,JSON.stringify({text,S,dirty,brief:$('#brief').value,inp:$('#inp').value,type:$('#type').value}))}catch(e){}}
+function load(){
+  try{
+    const d=JSON.parse(localStorage.getItem(SK)||'null');
+    if(!d||!d.S||!Array.isArray(d.S.items)||!d.S.items.length)return;
+    text=d.text||'';S=d.S;S.chk=S.chk||[];S.qs=S.qs||[];dirty=!!d.dirty;
+    $('#inp').value=d.inp||text;$('#type').value=d.type||'auto';$('#brief').value=d.brief||'';
+    $('#res').style.display='block';renderAll();
+  }catch(e){}
+}
+function addVer(label,txt){S.vers=S.vers||[];S.vers.push({label,txt,t:new Date().toLocaleString()});renderVers();save()}
+function renderVers(){
+  const el=$('#vers');if(!el)return;const v=S.vers||[];
+  el.innerHTML=v.map((x,i)=>`<div class="chk"><span class="hint">v${i+1}</span><span style="flex:1">${esc(x.label)} <span class="hint">· ${esc(x.t)}</span></span><button data-v="${i}">Load into editor</button></div>`).join('')||'<p class="hint">Versions appear here after you review a request and each time a client reply is applied.</p>';
+  el.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>{$('#brief').value=S.vers[+b.dataset.v].txt;dirty=true;save();toast('Version loaded into the brief box')});
+}
+$('#share').onclick=()=>{
+  const qs=S.qs.map(clean).filter(q=>q.trim());
+  if(!qs.length){toast('Add at least one question first');return}
+  const url=location.href.split('#')[0]+'#c='+b64e({q:qs});
+  $('#shlink').value=url;$('#shbox').style.display='block';copy(url,'Link copied');
+};
+$('#cplink').onclick=()=>copy($('#shlink').value,'Link copied');
+$('#apply').onclick=()=>{
+  const raw=$('#reply').value.trim(),msg=$('#applymsg');
+  if(!raw){msg.textContent='Paste the reply code first.';return}
+  let d;
+  try{if(!raw.startsWith('BR1.'))throw 0;d=b64d(raw.slice(4).replace(/\s+/g,''));if(!Array.isArray(d.q)||!Array.isArray(d.a))throw 0}
+  catch(e){msg.textContent='That reply code is not valid. Ask the client to copy it again in full.';return}
+  if(!S.items.length){msg.textContent='Review a request first.';return}
+  if(dirty)addVer('Your edited brief (before client reply)',$('#brief').value);
+  let n=0;
+  d.q.forEach((q,i)=>{
+    const a=String(d.a[i]||'').trim();if(!a)return;
+    const idx=S.qs.findIndex(s=>clean(s)===q);
+    const keys=idx>=0?((S.qsrc||{})[S.qs[idx]]||[]):[];
+    let hit=false;
+    keys.forEach(k=>S.items.forEach(it=>{
+      if(it.st==='confirmed')return;
+      const lab=it.st==='missing'?it.text.replace('Not stated: ',''):it.quote.toLowerCase();
+      if(it.st+'|'+lab!==k)return;
+      const isM=it.st==='missing';
+      it.text=isM?`${lab}: ${a}`:`“${it.quote}” clarified: ${a}`;it.st='confirmed';hit=true;
+      if(isM){const c=S.chk.find(c=>c.text===`Confirm: ${lab} (To be confirmed)`);if(c){c.done=true;c.text=`Confirmed: ${lab}`}}
+    }));
+    if(!hit)S.items.push({st:'confirmed',text:`${q} → ${a}`,quote:'—',s:-1,e:-1});
+    if(idx>=0)S.qs.splice(idx,1);
+    n++;
+  });
+  if(!n){msg.textContent='The reply code has no answers in it.';return}
+  dirty=false;renderAll();addVer(`After client reply (${n} answered)`,build());
+  $('#reply').value='';
+  msg.textContent=`Applied ${n} answer${n>1?'s':''}. Those points moved to Confirmed and the brief was rebuilt.`;
+};
+(function(){
+  if(!CLIENT)return;
+  document.querySelectorAll('.wrap > *').forEach(e=>{if(e.id!=='client'&&e.tagName!=='H1')e.style.display='none'});
+  $('#client').style.display='block';
+  let d=null;
+  try{d=b64d(location.hash.slice(3));if(!Array.isArray(d.q)||!d.q.length)throw 0}catch(e){d=null}
+  if(!d){$('#cq').innerHTML='<p>This link looks incomplete or broken. Please ask for a new one.</p>';$('#mkreply').style.display='none';return}
+  $('#cq').innerHTML=d.q.map((q,i)=>`<div style="margin-bottom:14px"><div><b>${i+1}.</b> ${esc(String(q))}</div><textarea data-a="${i}" style="min-height:60px"></textarea></div>`).join('');
+  $('#mkreply').onclick=()=>{
+    const a=[...document.querySelectorAll('#cq textarea')].map(t=>t.value.trim());
+    if(!a.some(Boolean)){toast('Answer at least one question');return}
+    $('#rcode').value='BR1.'+b64e({q:d.q,a});$('#rbox').style.display='block';
+  };
+  $('#cprc').onclick=()=>copy($('#rcode').value,'Reply code copied');
+})();
+if(!CLIENT)load();
 </script>
 </body>
 </html>
