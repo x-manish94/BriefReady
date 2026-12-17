@@ -401,9 +401,9 @@ async function aiAnalyze(t,sel){
   const ctl=new AbortController(),tm=setTimeout(()=>ctl.abort(),15000);
   try{
     const r=await fetch(AI_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:t.slice(0,4000),type:sel}),signal:ctl.signal});
-    if(!r.ok)throw new Error('HTTP '+r.status);
+    if(!r.ok){let m='';try{const j=await r.json();m=(j.error||'')+(j.detail?' – '+String(j.detail).slice(0,120):'')}catch(e){}return {ok:false,err:`AI unavailable (HTTP ${r.status}${m?': '+m:''})`}}
     return fromAI(await r.json(),t,sel);
-  }catch(e){return {ok:false,err:e&&e.name==='AbortError'?'AI timed out':'AI unavailable'}}
+  }catch(e){return {ok:false,err:e&&e.name==='AbortError'?'AI timed out':'AI could not be reached (network or access blocked)'}}
   finally{clearTimeout(tm)}
 }
 function fromAI(d,t,sel){
