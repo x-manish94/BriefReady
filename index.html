@@ -29,6 +29,7 @@ mark{padding:1px 3px;border-radius:4px;color:inherit}
 mark.confirmed{background:var(--okb)}mark.unclear{background:var(--unb)}
 .tag{display:inline-block;font-size:12px;font-weight:700;padding:1px 8px;border-radius:99px;margin-right:6px}
 .tag.confirmed{background:var(--okb);color:var(--ok)}.tag.unclear{background:var(--unb);color:var(--un)}.tag.missing{background:var(--mib);color:var(--mi)}
+select.tag{border:0;font:inherit;font-size:12px;font-weight:700;border-radius:99px;padding:2px 4px;cursor:pointer}
 .item{border-left:4px solid;border-radius:6px;padding:6px 8px;margin-bottom:8px;background:var(--bg)}
 .item.confirmed{border-color:var(--ok)}.item.unclear{border-color:var(--un)}.item.missing{border-color:var(--mi)}
 .item .q{font-size:13px;color:var(--mut);font-style:italic;margin-top:2px}
@@ -54,11 +55,12 @@ select{font:inherit;color:var(--tx);background:var(--bg);border:1px solid var(--
 <div class="wrap">
   <h1>Brief<span>Ready</span></h1>
   <p class="sub">Paste a vague client request. Get a clear draft brief – without guessing the missing parts.</p>
+  <p class="hint" style="margin:-10px 0 16px">Paste → review → send the questions to your client → apply their reply → copy or export the brief.</p>
   <div class="card" id="client" style="display:none"><h2>Questions from your freelancer</h2><p class="hint">Answer what you can and skip anything you are unsure about. Nothing is sent anywhere: at the end you copy a reply code and send it back.</p><div id="cq"></div><div class="row"><button class="p" id="mkreply">Create my reply code</button></div><div id="rbox" style="display:none;margin-top:10px"><textarea id="rcode" readonly style="min-height:70px"></textarea><div class="row"><button class="p" id="cprc">Copy reply code</button></div><p class="hint">Send this code back to the person who shared the link.</p></div></div>
 
   <div class="card">
     <h2>1 · Paste the client request</h2>
-    <textarea id="inp" placeholder="e.g. Build a modern website quickly for my bakery. Include an online order form. I’ll send the photos."></textarea>
+    <textarea id="inp" maxlength="6000" placeholder="e.g. Build a modern website quickly for my bakery. Include an online order form. I’ll send the photos."></textarea>
     <div class="row">
       <button class="p" id="go">Review request</button>
       <button id="ex">Try an example</button>
@@ -213,10 +215,10 @@ function analyze(t,type){
   const r=t.match(RESP);
   if(r){add('confirmed',`Client responsibility: ${r[0].replace(/^\w+(?:’|')?\w*\s*/,'').trim()}`,r[0],r.index,r.index+r[0].length);
     chk.push({text:`Receive from client: ${r[0].replace(/^(?:i|we)(?:’|')?(?:ll|\s+will)\s+\w+\s*/i,'').trim()||r[0]}`,done:false});}
-  const d=t.match(TIME);if(d)add('confirmed',`Timing stated: ${d[0]}`,d[0],d.index,d.index+d[0].length);
-  const b=t.match(BUDGET);if(b)add('confirmed',`Budget stated: ${b[0]}`,b[0],b.index,b.index+b[0].length);
-  const pg=t.match(PAGES);if(pg)add('confirmed',`Scope stated: ${pg[0]}`,pg[0],pg.index,pg.index+pg[0].length);
-  const pl=t.match(PLAT);if(pl)add('confirmed',`Platform/technology: ${pl[0]}`,pl[0],pl.index,pl.index+pl[0].length);
+  allM(TIME,t).forEach(d=>add('confirmed',`Timing stated: ${d[0]}`,d[0],d.index,d.index+d[0].length));
+  allM(BUDGET,t).forEach(b=>add('confirmed',`Budget stated: ${b[0]}`,b[0],b.index,b.index+b[0].length));
+  allM(PAGES,t).forEach(pg=>add('confirmed',`Scope stated: ${pg[0]}`,pg[0],pg.index,pg.index+pg[0].length));
+  allM(PLAT,t).forEach(pl=>add('confirmed',`Platform/technology: ${pl[0]}`,pl[0],pl.index,pl.index+pl[0].length));
   // missing decisions
   for(const x of MISSING.concat(TPL[type]||[])){
     if(!x.t(t)){add('missing',`Not stated: ${x.k}`,'—',-1,-1);qs.push({q:x.q,p:x.p,key:'missing|'+x.k});chk.push({text:`Confirm: ${x.k} (To be confirmed)`,done:false});}
@@ -240,12 +242,13 @@ function renderItems(){
     const list=S.items.map((it,i)=>[it,i]).filter(([it])=>it.st===st);
     list.forEach(([it,i])=>{
       const d=document.createElement('div');d.className='item '+st;
-      d.innerHTML=`<div class="line"><span class="tag ${st}">${cap(st)}</span><input type="text" value="${esc(it.text)}" data-i="${i}"><button class="x" data-del="${i}" title="Remove">×</button></div>`+(it.quote!=='—'?`<div class="q">Original: “${esc(it.quote)}”</div>`:'');
+      d.innerHTML=`<div class="line"><select class="tag ${st}" data-s="${i}" title="Change label"><option value="confirmed"${st==='confirmed'?' selected':''}>Confirmed</option><option value="unclear"${st==='unclear'?' selected':''}>Unclear</option><option value="missing"${st==='missing'?' selected':''}>Missing</option></select><input type="text" value="${esc(it.text)}" data-i="${i}"><button class="x" data-del="${i}" title="Remove">×</button></div>`+(it.quote!=='—'?`<div class="q">Original: “${esc(it.quote)}”</div>`:'');
       el.appendChild(d);
     });
   });
   el.querySelectorAll('input').forEach(inp=>inp.oninput=e=>{S.items[+e.target.dataset.i].text=e.target.value;autoBuild()});
   el.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{S.items.splice(+b.dataset.del,1);renderAll()});
+  el.querySelectorAll('[data-s]').forEach(s=>s.onchange=()=>{const it=S.items[+s.dataset.s];it.st=s.value;if(it.st==='missing'){if(it.text.indexOf('Not stated: ')!==0)it.text='Not stated: '+it.text}else it.text=it.text.replace(/^Not stated: /,'');renderAll()});
 }
 function renderList(id,arr,isChk){
   const el=$(id);el.innerHTML='';
@@ -287,7 +290,7 @@ async function run(){
   text=$('#inp').value.trim();
   if(!text){toast('Paste a client request first');return}
   const sel=$('#type').value,ty=sel==='auto'?detect(text):sel;S=analyze(text,ty);S.auto=sel==='auto';S.mode='rules';
-  if(AI_ON()){busy=true;$('#go').disabled=true;$('#go').textContent='Analysing…';const r=await aiAnalyze(text,sel);busy=false;$('#go').disabled=false;$('#go').textContent='Review request';if(r.ok){S=r.S;S.auto=sel==='auto';S.mode='ai'}else S.aiNote=r.err}
+  if(AI_ON()){busy=true;$('#go').disabled=true;$('#go').textContent='Analysing…';const r=await aiAnalyze(text,sel);busy=false;$('#go').disabled=false;$('#go').textContent='Review request';if(r.ok){const rs=S;S=r.S;mergeMissing(S,rs);S.auto=sel==='auto';S.mode='ai'}else S.aiNote=r.err}
   dirty=false;$('#res').style.display='block';renderAll();addVer('Original review',build());
   $('#res').scrollIntoView({behavior:'smooth'});
 }
@@ -303,10 +306,11 @@ $('#ex').onclick=()=>{$('#inp').value=EXAMPLE;run()};
 $('#clr').onclick=()=>{$('#inp').value='';$('#res').style.display='none';$('#shbox').style.display='none';S={items:[],chk:[],qs:[]};try{localStorage.removeItem(SK)}catch(e){}};
 $('#brief').oninput=()=>{dirty=true;save()};
 $('#rb').onclick=()=>{dirty=false;$('#brief').value=build();toast('Brief rebuilt')};
-$('#cpb').onclick=()=>copy($('#brief').value,'Brief copied');
+$('#cpb').onclick=()=>{const v=$('#brief').value;if(!v.trim()){toast('Nothing to copy yet');return}copy(v,'Brief copied')};
 $('#cpq').onclick=()=>copy(S.qs.map((q,i)=>`${i+1}. ${q.replace(/^\[\w+\]\s*/,'')}`).join('\n'),'Questions copied');
-$('#dl').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([$('#brief').value],{type:'text/markdown'}));a.download='brief.md';a.click()};
+$('#dl').onclick=()=>{if(!$('#brief').value.trim()){toast('Nothing to download yet');return}const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([$('#brief').value],{type:'text/markdown'}));a.download='brief.md';a.click()};
 $('#pdf').onclick=()=>{
+  if(!$('#brief').value.trim()){toast('Nothing to export yet');return}
   const J=window.jspdf;if(!J){toast('PDF library could not load. Check your internet connection.');return}
   const d=new J.jsPDF({unit:'pt',format:'a4'});
   const txt=$('#brief').value.replace(/[\u201c\u201d]/g,'"').replace(/[\u2018\u2019]/g,"'").replace(/[\u2192\u2013\u2014]/g,'-').replace(/[^\x00-\xFF]/g,'?');
@@ -354,6 +358,8 @@ $('#apply').onclick=()=>{
   try{if(!raw.startsWith('BR1.'))throw 0;d=b64d(raw.slice(4).replace(/\s+/g,''));if(!Array.isArray(d.q)||!Array.isArray(d.a))throw 0}
   catch(e){msg.textContent='That reply code is not valid. Ask the client to copy it again in full.';return}
   if(!S.items.length){msg.textContent='Review a request first.';return}
+  const sig=raw.length+':'+raw.slice(-40);S.applied=S.applied||[];
+  if(S.applied.includes(sig)){msg.textContent='This reply code was already applied.';return}
   if(dirty)addVer('Your edited brief (before client reply)',$('#brief').value);
   let n=0;
   d.q.forEach((q,i)=>{
@@ -369,11 +375,12 @@ $('#apply').onclick=()=>{
       it.text=isM?`${lab}: ${a}`:`“${it.quote}” clarified: ${a}`;it.st='confirmed';hit=true;
       if(isM){const c=S.chk.find(c=>c.text===`Confirm: ${lab} (To be confirmed)`);if(c){c.done=true;c.text=`Confirmed: ${lab}`}}
     }));
-    if(!hit)S.items.push({st:'confirmed',text:`${q} → ${a}`,quote:'—',s:-1,e:-1});
+    if(!hit&&!S.items.some(it=>it.text===`${q} → ${a}`))S.items.push({st:'confirmed',text:`${q} → ${a}`,quote:'—',s:-1,e:-1});
     if(idx>=0)S.qs.splice(idx,1);
     n++;
   });
   if(!n){msg.textContent='The reply code has no answers in it.';return}
+  S.applied.push(sig);
   dirty=false;renderAll();addVer(`After client reply (${n} answered)`,build());
   $('#reply').value='';
   msg.textContent=`Applied ${n} answer${n>1?'s':''}. Those points moved to Confirmed and the brief was rebuilt.`;
@@ -433,6 +440,22 @@ function fromAI(d,t,sel){
   });
   qs.sort((a,b)=>ord[a.slice(1,a.indexOf(']'))]-ord[b.slice(1,b.indexOf(']'))]);
   return {ok:true,S:{items,chk,qs,qsrc,type,dropped}};
+}
+function allM(re,t){const g=new RegExp(re.source,re.flags.includes('g')?re.flags:re.flags+'g');return [...t.matchAll(g)]}
+const STOPW=new Set(['method','count','number','later','requirement','which','where','content','needed','stated']);
+function mergeMissing(ai,rs){
+  const ord={High:0,Medium:1,Low:2};
+  rs.items.filter(i=>i.st==='missing').forEach(i=>{
+    const k=i.text.replace('Not stated: ',''),ws=k.toLowerCase().split(/[^a-z]+/).filter(w=>w.length>4&&!STOPW.has(w));
+    if(!ws.length)return;
+    const rx=new RegExp(ws.join('|'),'i');
+    if(ai.items.some(a=>rx.test(a.text)))return;
+    ai.items.push(Object.assign({},i));
+    const key='missing|'+k,q=rs.qs.find(s=>(rs.qsrc[s]||[]).includes(key));
+    if(q&&!ai.qs.includes(q)){ai.qs.push(q);ai.qsrc[q]=[key]}
+    ai.chk.push({text:`Confirm: ${k} (To be confirmed)`,done:false});
+  });
+  ai.qs.sort((a,b)=>ord[a.slice(1,a.indexOf(']'))]-ord[b.slice(1,b.indexOf(']'))]);
 }
 if(!CLIENT)load();
 </script>
